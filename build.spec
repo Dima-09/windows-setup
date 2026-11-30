@@ -1,0 +1,22 @@
+# -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
+import shutil
+
+root = Path(SPECPATH)
+name = "WorkstationSetup"
+output = Path(DISTPATH) / name
+if output.exists():
+    raise SystemExit(f"Каталог уже существует: {output}. Выберите новый --distpath.")
+
+analysis = Analysis([str(root / "main.py")], pathex=[str(root / "src")], datas=[], binaries=[],
+                    hiddenimports=[], excludes=["tkinter"])
+archive = PYZ(analysis.pure)
+exe = EXE(archive, analysis.scripts, [], exclude_binaries=True, name=name,
+          console=False, uac_admin=True, upx=False)
+bundle = COLLECT(exe, analysis.binaries, analysis.datas, name=name, upx=False)
+(output / "configs").mkdir()
+for config in ("applications.toml", "printers.toml", "system.toml"):
+    shutil.copy2(root / "configs" / config, output / "configs" / config)
+for folder in ("installers", "drivers"):
+    (output / "resources" / folder).mkdir(parents=True)
+shutil.copy2(root / "README.md", output / "README.md")

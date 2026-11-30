@@ -1,0 +1,17 @@
+.venv/
+.uv-cache/
+.uv-python/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+logs/
+*.exe
+*.msi
+*.iso
+resources/installers/*
+!resources/installers/.gitkeep
+resources/drivers/*
+!resources/drivers/.gitkeep
+.uv-tools/

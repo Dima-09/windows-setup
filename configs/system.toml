@@ -1,0 +1,15 @@
+schema_version = 1
+
+[[tasks]]
+id = "timezone"
+name = "Установить часовой пояс (пример)"
+handler = "set_timezone"
+default_selected = false
+[tasks.params]
+timezone = "West Asia Standard Time"
+
+[[tasks]]
+id = "time_sync"
+name = "Синхронизировать время"
+handler = "sync_time"
+default_selected = false
