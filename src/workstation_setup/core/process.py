@@ -68,7 +68,12 @@ $result = & {
 """
         suffix = """
 }
-ConvertTo-Json -InputObject $result -Depth 5 -Compress
+# Windows PowerShell 5.1 не выводит JSON для пустого результата.
+if ($null -eq $result) {
+    'null'
+} else {
+    ConvertTo-Json -InputObject $result -Depth 5 -Compress
+}
 } catch {
 [Console]::Error.WriteLine($_.Exception.GetType().Name + ' / ' + $_.FullyQualifiedErrorId)
 exit 1

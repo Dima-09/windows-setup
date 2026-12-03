@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from workstation_setup.core import process
-from workstation_setup.core.config import Uncertain
+from workstation_setup.core.config import SetupError, Uncertain
 
 
 def test_installer_timeout_leaves_process(monkeypatch, tmp_path):
@@ -45,3 +45,22 @@ def test_ps_keeps_parameters_separate(monkeypatch, tmp_path):
 def test_read_only_powershell_transport():
     val = "Имя с пробелом 'A' & B"
     assert process.Processes().powershell("Проверка передачи", "$p.name", name=val) == val
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Штатный Windows PowerShell")
+def test_powershell_without_output():
+    assert process.Processes().powershell("Без данных", "1 | Out-Null") is None
+
+
+@pytest.mark.parametrize(("returncode", "stdout", "error", "message"), [
+    (0, b"invalid JSON", Uncertain, "нечитаемый результат"),
+    (1, b"", SetupError, "код 1"),
+])
+def test_powershell_result_errors(monkeypatch, tmp_path, returncode, stdout, error, message):
+    monkeypatch.setattr(process, "system_dir", lambda: tmp_path)
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    proc = Mock(returncode=returncode)
+    proc.communicate.return_value = stdout, b""
+    monkeypatch.setattr(process, "spawn", Mock(return_value=proc))
+    with pytest.raises(error, match=message):
+        process.Processes().powershell("Проверка", "1 | Out-Null")
