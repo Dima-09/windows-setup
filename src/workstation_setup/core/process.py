@@ -10,6 +10,28 @@ from threading import Thread
 from .config import SetupError, Uncertain
 
 
+_START_INSTALLER = """
+$options = @{
+    FilePath = [WildcardPattern]::Escape($p.file)
+    WorkingDirectory = [WildcardPattern]::Escape($p.cwd)
+}
+if ($null -ne $p.arguments) { $options.ArgumentList = $p.arguments }
+try {
+    $process = Start-Process @options -Wait -PassThru
+} catch {
+    # Ошибки разрешения пути и запуска EXE в Windows PowerShell 5.1.
+    if ($_.FullyQualifiedErrorId -in @(
+        'FileOpenFailure,Microsoft.PowerShell.Commands.StartProcessCommand',
+        'InvalidOperationException,Microsoft.PowerShell.Commands.StartProcessCommand'
+    )) {
+        return @{ launch_error = $_.FullyQualifiedErrorId.Split(',')[0] }
+    }
+    throw
+}
+$process.ExitCode
+"""
+
+
 def system_dir() -> Path:
     if os.name != "nt":
         raise SetupError("Требуется Windows 10/11 x64")
@@ -55,7 +77,23 @@ class Processes:
             Thread(target=proc.wait, daemon=True).start()
             raise Uncertain(f"Истекло ожидание установщика (PID {proc.pid}). Проверьте процесс.") from exc
 
+    def application_installer(self, argv: list[str], cwd: Path, timeout: int = 7200) -> int:
+        params = {"file": argv[0], "cwd": str(cwd),
+                  "arguments": subprocess.list2cmdline(argv[1:]) if len(argv) > 1 else None}
+        result = self._powershell("Ожидание установщика", _START_INSTALLER, params, timeout, Uncertain)
+        if isinstance(result, dict) and result.get("launch_error") in (
+                "FileOpenFailure", "InvalidOperationException"):
+            raise SetupError(f"Windows не запустила {argv[0]} ({result['launch_error']}). "
+                             "Проверьте файл, рабочий каталог и разрешение на запуск.")
+        if type(result) is not int or not -(2**31) <= result < 2**31:
+            raise Uncertain("PowerShell не вернул код завершения установщика. Проверьте процессы.")
+        return result & 0xFFFFFFFF  # Process.ExitCode — Int32, Windows возвращает DWORD.
+
     def powershell(self, operation: str, script: str, **params):
+        return self._powershell(operation, script, params, 120, SetupError)
+
+    def _powershell(self, operation: str, script: str, params: dict, timeout: int,
+                    process_error: type[SetupError]):
         # В команду попадает только фиксированный код, данные читаются отдельно.
         prefix = """
 $ErrorActionPreference = 'Stop'
@@ -87,15 +125,17 @@ exit 1
                                 creationflags=subprocess.CREATE_NO_WINDOW,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            out, err = proc.communicate(json.dumps(params, ensure_ascii=True).encode("ascii"), timeout=120)
+            out, err = proc.communicate(json.dumps(params, ensure_ascii=True).encode("ascii"), timeout=timeout)
         except subprocess.TimeoutExpired as exc:
             Thread(target=proc.communicate, daemon=True).start()
-            raise Uncertain(f"{operation}: время ожидания истекло, PID {proc.pid}") from exc
+            raise Uncertain(f"{operation}: время ожидания истекло, PID PowerShell {proc.pid}") from exc
+        except OSError as exc:
+            raise Uncertain(f"{operation}: потеряна связь с PowerShell (PID {proc.pid})") from exc
         if proc.returncode:
             # Только класс ошибки и идентификатор, без исходного скрипта или входных данных.
             detail = err.decode("utf-8", "replace").strip().splitlines()
             diagnostic = next((line for line in detail if " / " in line and "<" not in line), "")
-            raise SetupError(f"{operation}: код {proc.returncode}. {diagnostic[:300]}")
+            raise process_error(f"{operation}: код PowerShell {proc.returncode}. {diagnostic[:300]}")
         try:
             return json.loads(out.decode("utf-8-sig"))
         except (UnicodeError, ValueError) as exc:

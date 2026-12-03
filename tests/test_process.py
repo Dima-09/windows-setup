@@ -1,7 +1,10 @@
 import base64
 import json
 import os
+from pathlib import Path
+import shutil
 import subprocess
+import sys
 from unittest.mock import Mock
 import pytest
 
@@ -54,7 +57,7 @@ def test_powershell_without_output():
 
 @pytest.mark.parametrize(("returncode", "stdout", "error", "message"), [
     (0, b"invalid JSON", Uncertain, "нечитаемый результат"),
-    (1, b"", SetupError, "код 1"),
+    (1, b"", SetupError, "код PowerShell 1"),
 ])
 def test_powershell_result_errors(monkeypatch, tmp_path, returncode, stdout, error, message):
     monkeypatch.setattr(process, "system_dir", lambda: tmp_path)
@@ -64,3 +67,73 @@ def test_powershell_result_errors(monkeypatch, tmp_path, returncode, stdout, err
     monkeypatch.setattr(process, "spawn", Mock(return_value=proc))
     with pytest.raises(error, match=message):
         process.Processes().powershell("Проверка", "1 | Out-Null")
+
+
+@pytest.mark.parametrize("args,arguments", [([], None), ([""], '""'), (["две части"], '"две части"')])
+def test_installer_transport(monkeypatch, tmp_path, args, arguments):
+    monkeypatch.setattr(process, "system_dir", lambda: tmp_path)
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    proc = Mock(returncode=0)
+    proc.communicate.return_value = b"-1", b""
+    popen = Mock(return_value=proc)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    exe = str(tmp_path / "файл & $(пример).exe")
+    assert process.Processes().application_installer([exe, *args], tmp_path) == 0xFFFFFFFF
+    assert popen.call_args.kwargs["shell"] is False
+    ps = popen.call_args.args[0]
+    assert Path(ps[0]) == tmp_path / "WindowsPowerShell/v1.0/powershell.exe"
+    assert exe not in base64.b64decode(ps[-1]).decode("utf-16-le")
+    assert json.loads(proc.communicate.call_args.args[0]) == {
+        "file": exe, "cwd": str(tmp_path), "arguments": arguments}
+    assert proc.communicate.call_args.kwargs["timeout"] == 7200
+
+
+@pytest.mark.parametrize("response", [(1, b""), (0, b"bad"), (0, b"null"), (0, b"true")])
+def test_installer_unknown_result_stops(monkeypatch, tmp_path, response):
+    monkeypatch.setattr(process, "system_dir", lambda: tmp_path)
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    proc = Mock(returncode=response[0])
+    proc.communicate.return_value = response[1], b""
+    monkeypatch.setattr(process, "spawn", Mock(return_value=proc))
+    with pytest.raises(Uncertain):
+        process.Processes().application_installer(["setup.exe"], tmp_path)
+
+
+def test_tree_timeout_keeps_powershell_alive(monkeypatch, tmp_path):
+    monkeypatch.setattr(process, "system_dir", lambda: tmp_path)
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    proc = Mock(pid=321)
+    proc.communicate.side_effect = subprocess.TimeoutExpired("powershell", 1)
+    monkeypatch.setattr(process, "spawn", Mock(return_value=proc))
+    thread = Mock()
+    monkeypatch.setattr(process, "Thread", thread)
+    with pytest.raises(Uncertain, match="PID PowerShell 321"):
+        process.Processes().application_installer(["setup.exe"], tmp_path, timeout=1)
+    proc.kill.assert_not_called()
+    proc.terminate.assert_not_called()
+    thread.assert_called_once_with(target=proc.communicate, daemon=True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Запуск штатным Windows PowerShell")
+def test_native_installer_arguments_and_cwd(tmp_path):
+    cwd = tmp_path / "Папка [А] & 'B'"
+    cwd.mkdir()
+    args = ["", 'значение "с кавычками"', "C:\\Два слова\\", "& $(exit 99); |", 'x\\"q', "a\tb"]
+    capture = ("import json, os, pathlib, sys; "
+               "pathlib.Path('received.json').write_text(json.dumps([os.getcwd(), sys.argv[1:]])); "
+               "sys.exit(37)")
+    code = process.Processes().application_installer([sys.executable, "-c", capture, *args], cwd)
+    assert code == 37
+    assert json.loads((cwd / "received.json").read_text()) == [str(cwd), args]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Запуск штатным Windows PowerShell")
+def test_native_installer_without_arguments_and_launch_failure(tmp_path):
+    exe = tmp_path / "Тест [1] & B.exe"
+    shutil.copyfile(process.system_dir() / "hostname.exe", exe)
+    processes = process.Processes()
+    assert processes.application_installer([str(exe)], tmp_path) == 0
+    exe.unlink()
+    with pytest.raises(SetupError, match="не запустила") as error:
+        processes.application_installer([str(exe)], tmp_path)
+    assert not isinstance(error.value, Uncertain)

@@ -93,6 +93,8 @@ def parse(data):
         msi_args(args)
         installer = MsiInstaller(tuple(args), tuple(codes))
     else:
-        installer = ExeInstaller(tuple(args), tuple(codes), field(data, "synchronous", bool, False))
+        if "synchronous" in data:
+            field(data, "synchronous", bool)  # Совместимость со старыми записями EXE версии 1.
+        installer = ExeInstaller(tuple(args), tuple(codes))
     return Application(Info.parse(data), source, kind, path, entry, cwd, installer,
                        field(data, "unmount_after_install", bool, True))
