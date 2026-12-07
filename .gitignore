@@ -20,3 +20,5 @@ scripts/scanners/*
 scripts/system/*
 !scripts/system/timezone.ps1
 !scripts/system/time_sync.ps1
+/references/*
+!/references/.gitkeep
