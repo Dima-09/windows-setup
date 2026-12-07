@@ -94,7 +94,7 @@ def test_native_preflight_never_executes(tmp_path):
         with pytest.raises(SetupError, match=reason):
             item.validate(ctx)
     file.write_text("param($AppRoot)\nthrow 'MustNeverExecute'", encoding="utf-8-sig")
-    policy = ctx.processes.powershell("Политика", "(Get-ExecutionPolicy).ToString()")
+    policy = ctx.processes.powershell("Политика", "(Get-ExecutionPolicy).ToString()", use_script_policy=True)
     if policy == "Restricted":
         with pytest.raises(SetupError, match="Restricted"):
             item.validate(ctx)

@@ -54,7 +54,7 @@ def main() -> int:
             return 1
         root = app_root()
         logger, log_path = session_logger(root)
-        window = Window(pages(root, MODULES), Context(root, Processes()), logger, log_path, elevated())
+        window = Window(pages(root, MODULES), Context(root, Processes(logger)), logger, log_path, elevated())
         window.show()
         return app.exec()
 

@@ -65,7 +65,7 @@ class Script:
     def validate(self, ctx: Context, *parameters: str) -> str:
         file = self.resolve(ctx.root)
         probe = ctx.processes.powershell("Предварительная проверка PS1", _PREFLIGHT,
-                                         file=str(file), names=["AppRoot", *parameters])
+                                         use_script_policy=True, file=str(file), names=["AppRoot", *parameters])
         if isinstance(probe, str):
             raise SetupError(f"{self.path}: {probe}")
         return (f"{self.path}: проверены файл, параметры и PowerShell 5.1 (политика {probe['policy']}). "

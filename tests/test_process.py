@@ -57,6 +57,7 @@ def test_powershell_without_output():
 
 @pytest.mark.parametrize("failure", [None, subprocess.TimeoutExpired("PS", 1), OSError("pipe")])
 def test_external_script_process(tmp_path, monkeypatch, failure):
+    monkeypatch.setattr(process.Processes, "script_policy_args", lambda self: [])
     monkeypatch.setattr(process, "system_dir", lambda: tmp_path)
     monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
     proc = Mock(pid=71, returncode=5)
@@ -77,6 +78,47 @@ def test_external_script_process(tmp_path, monkeypatch, failure):
     assert spawn.call_args.kwargs["cwd"] == tmp_path and spawn.call_args.kwargs["shell"] is False
     proc.communicate.assert_called_once_with(None, timeout=7200)
     proc.kill.assert_not_called()
+
+
+SCOPES = dict.fromkeys(("MachinePolicy", "UserPolicy", "Process", "CurrentUser", "LocalMachine"), "Undefined")
+
+
+@pytest.mark.parametrize("scope", [None, *SCOPES])
+def test_script_policy_preflight_and_launch(tmp_path, monkeypatch, scope, caplog):
+    scopes = SCOPES.copy()
+    if scope:
+        scopes[scope] = "Restricted"
+    expected = [] if scope else ["-ExecutionPolicy", "RemoteSigned"]
+    monkeypatch.setattr(process, "system_dir", lambda: tmp_path)
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    child = Mock(returncode=0)
+    probe = json.dumps(scopes).encode()
+    child.communicate.side_effect = [(probe, b""), (b'"ok"', b""), (probe, b""), (b"", b"")]
+    spawn = Mock(return_value=child)
+    monkeypatch.setattr(process, "spawn", spawn)
+    processes = process.Processes()
+    file = tmp_path / "scanner.ps1"
+    processes.powershell("Проверка", "return 'ok'", use_script_policy=True)
+    with caplog.at_level("INFO"):
+        processes.script_file(file, tmp_path, [], 10)
+    query1, check, query2, run = [call.args[0] for call in spawn.call_args_list]
+    assert query1 == query2 and query1[4] == "-EncodedCommand"
+    assert "Get-ExecutionPolicy -List" in base64.b64decode(query1[-1]).decode("utf-16-le")
+    assert check[4:-1] == [*expected, "-EncodedCommand"]
+    assert run[4:] == [*expected, "-File", str(file), "-AppRoot", str(tmp_path)]
+    assert str(file) in caplog.text
+
+
+@pytest.mark.parametrize("response", [None, {}, {**SCOPES, "Process": None}])
+def test_incomplete_policy_prevents_launch(tmp_path, monkeypatch, response):
+    processes = process.Processes()
+    monkeypatch.setattr(process, "system_dir", lambda: tmp_path)
+    monkeypatch.setattr(processes, "powershell", Mock(return_value=response))
+    spawn = Mock()
+    monkeypatch.setattr(process, "spawn", spawn)
+    with pytest.raises(SetupError, match="ExecutionPolicy"):
+        processes.script_file(tmp_path / "scanner.ps1", tmp_path, [], 10)
+    spawn.assert_not_called()
 
 
 @pytest.mark.parametrize(("returncode", "stdout", "error", "message"), [

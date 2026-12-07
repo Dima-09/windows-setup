@@ -19,7 +19,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts/system"
 def test_shipped_file_parses_without_execution(filename, parameters):
     ctx = Context(SCRIPTS.parents[1], Processes())
     script = Script.parse(f"scripts/system/{filename}", "system")
-    policy = ctx.processes.powershell("Политика", "(Get-ExecutionPolicy).ToString()")
+    policy = ctx.processes.powershell("Политика", "(Get-ExecutionPolicy).ToString()", use_script_policy=True)
     if policy == "Restricted":
         with pytest.raises(SetupError, match="Restricted"):
             script.validate(ctx, *parameters)
@@ -32,7 +32,7 @@ def processes():
     if os.name != "nt":
         pytest.skip("Требуется Windows PowerShell 5.1")
     process = Processes()
-    policy = process.powershell("Политика", "(Get-ExecutionPolicy).ToString()")
+    policy = process.powershell("Политика", "(Get-ExecutionPolicy).ToString()", use_script_policy=True)
     if policy in {"Restricted", "AllSigned"}:
         pytest.skip(f"Политика {policy} запрещает запуск неподписанного тестового PS1")
     return process

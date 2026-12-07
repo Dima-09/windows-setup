@@ -63,15 +63,27 @@ class Printer:
         return state
 
     def validate(self, ctx):
+        if self.scanner_script is None:
+            return self.validate_print(ctx)
+        try:
+            detail = self.validate_print(ctx)
+        except (SetupError, OSError) as print_error:
+            try:
+                self.scanner_script.validate(ctx, "IpAddress")
+            except (SetupError, OSError) as scanner_error:
+                unknown = isinstance(print_error, Uncertain) or isinstance(scanner_error, Uncertain)
+                error = Uncertain if unknown else SetupError
+                raise error(f"{print_error}. Сканер: {scanner_error}") from scanner_error
+            raise
+        return detail + ". Сканер: " + self.scanner_script.validate(ctx, "IpAddress")
+
+    def validate_print(self, ctx):
         inf = external(ctx.root, self.inf)
         if inf.suffix.lower() != ".inf" or not inf.is_file():
             raise SetupError(f"INF пакета драйвера отсутствует: {inf}")
         check_catalog(inf)
         self.state(ctx)
-        detail = f"{self.info.name}, {self.driver}, RAW {self.ip}:{self.number}, {inf}"
-        if self.scanner_script:
-            detail += ". " + self.scanner_script.validate(ctx, "IpAddress")
-        return detail
+        return f"{self.info.name}, {self.driver}, RAW {self.ip}:{self.number}, {inf}"
 
     def check(self, ctx):
         return None if self.scanner_script else self.print_ready(self.state(ctx))
@@ -97,7 +109,7 @@ class Printer:
         except (SetupError, OSError) as exc:
             unknown = isinstance(exc, Uncertain)
             detail = "Состояние сканера неизвестно" if unknown else "Ошибка сканера"
-            return Result(Status.PARTIAL, f"{confirmed} {detail}: {exc}", stop=unknown)
+            return Result(Status.PARTIAL, f"{confirmed} {detail} ({self.scanner_script.path}): {exc}", stop=unknown)
         status = scanner.status
         if status == Status.FAILED:
             status = Status.PARTIAL

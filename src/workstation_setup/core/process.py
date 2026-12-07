@@ -1,6 +1,7 @@
 import base64
 import ctypes
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -67,9 +68,29 @@ def spawn(argv: list[str], **options):
 
 
 class Processes:
+    def __init__(self, logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+
+    def script_policy_args(self) -> list[str]:
+        scopes = self.powershell("Чтение областей ExecutionPolicy", """
+$scopes = @{}
+foreach ($entry in Get-ExecutionPolicy -List) {
+    $scopes[$entry.Scope.ToString()] = $entry.ExecutionPolicy.ToString()
+}
+return $scopes
+""")
+        expected = {"MachinePolicy", "UserPolicy", "Process", "CurrentUser", "LocalMachine"}
+        if not isinstance(scopes, dict) or scopes.keys() != expected or not all(
+                isinstance(value, str) and value.strip() for value in scopes.values()):
+            raise SetupError("Не удалось определить все области ExecutionPolicy для PS1")
+        return ["-ExecutionPolicy", "RemoteSigned"] if set(scopes.values()) == {"Undefined"} else []
+
     def script_file(self, file: Path, root: Path, args: list[str], timeout: int) -> tuple[int, bytes, bytes]:
         exe = system_dir() / "WindowsPowerShell/v1.0/powershell.exe"
-        proc = spawn([str(exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(file),
+        policy = self.script_policy_args()
+        self.logger.info("Запуск PS1 %s (политика: %s)", file,
+                         "RemoteSigned для процесса" if policy else "заданная в Windows")
+        proc = spawn([str(exe), "-NoLogo", "-NoProfile", "-NonInteractive", *policy, "-File", str(file),
                       "-AppRoot", str(root), *args], cwd=root, creationflags=subprocess.CREATE_NO_WINDOW,
                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         out, err = self._communicate(proc, file.name, timeout)
@@ -97,11 +118,11 @@ class Processes:
             raise Uncertain("PowerShell не вернул код завершения установщика. Проверьте процессы.")
         return result & 0xFFFFFFFF  # Process.ExitCode — Int32, Windows возвращает DWORD.
 
-    def powershell(self, operation: str, script: str, **params):
-        return self._powershell(operation, script, params, 120, SetupError)
+    def powershell(self, operation: str, script: str, *, use_script_policy: bool = False, **params):
+        return self._powershell(operation, script, params, 120, SetupError, use_script_policy=use_script_policy)
 
     def _powershell(self, operation: str, script: str, params: dict, timeout: int,
-                    process_error: type[SetupError]):
+                    process_error: type[SetupError], *, use_script_policy: bool = False):
         # В команду попадает только фиксированный код, данные читаются отдельно.
         prefix = """
 $ErrorActionPreference = 'Stop'
@@ -128,7 +149,8 @@ exit 1
         encoded = base64.b64encode((prefix + script + suffix).encode("utf-16-le")).decode("ascii")
         system = system_dir()
         exe = system / "WindowsPowerShell/v1.0/powershell.exe"
-        proc = spawn([str(exe), "-NoLogo", "-NoProfile", "-NonInteractive",
+        policy = self.script_policy_args() if use_script_policy else []
+        proc = spawn([str(exe), "-NoLogo", "-NoProfile", "-NonInteractive", *policy,
                                  "-EncodedCommand", encoded], cwd=system,
                                 creationflags=subprocess.CREATE_NO_WINDOW,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

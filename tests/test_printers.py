@@ -43,6 +43,32 @@ def test_printer_catalog_optional_scanner(tmp_path, monkeypatch):
     ctx.processes.script_file.assert_not_called()
 
 
+@pytest.mark.parametrize("missing_inf", [False, True])
+def test_scanner_policy_reported_in_preview(tmp_path, monkeypatch, missing_inf):
+    item = printers.parse(row(driver_inf="x.inf", scanner_script="scripts/scanners/probe.ps1"))
+    file = tmp_path / "scripts/scanners/probe.ps1"
+    file.parent.mkdir(parents=True)
+    file.touch()
+    if not missing_inf:
+        (tmp_path / "x.inf").touch()
+    monkeypatch.setattr(printers, "check_catalog", lambda _: None)
+    ctx = Context(tmp_path, Mock())
+    def probe(operation, script, **params):
+        if script == printers.STATE:
+            return state(driver=True, queue=True, port=True)
+        assert params == dict(file=str(file), names=["AppRoot", "IpAddress"], use_script_policy=True)
+        return "Политика Restricted запрещает выполнение PS1"
+    ctx.processes.powershell.side_effect = probe
+    entry = Entry("printers", item)
+    result = run_queue([entry], ctx, Event(), lambda *_: None, logging.getLogger("test"),
+                       dry_run=True, admin=False)[entry.key]
+    assert result.status == Status.FAILED
+    assert "probe.ps1" in result.message and "Restricted" in result.message
+    assert ("INF" in result.message) == missing_inf
+    ctx.processes.script_file.assert_not_called()
+    ctx.processes.installer.assert_not_called()
+
+
 def test_partial_retry_and_verify(tmp_path, monkeypatch):
     monkeypatch.setattr(printers, "system_dir", lambda: tmp_path)
     ctx = Context(tmp_path, Mock())
@@ -105,7 +131,7 @@ def test_driver_error(tmp_path, monkeypatch):
     (False, 3010, Status.REBOOT_REQUIRED, False), (True, 1641, Status.REBOOT_REQUIRED, True),
     (True, "timeout", Status.PARTIAL, True),
 ])
-def test_scanner_after_confirmed_print(tmp_path, monkeypatch, already, stage, expected, stop):
+def test_scanner_after_confirmed_print(tmp_path, monkeypatch, caplog, already, stage, expected, stop):
     ctx = Context(tmp_path, Mock())
     file = tmp_path / "scripts/scanners/сканер с пробелом.ps1"
     file.parent.mkdir(parents=True)
@@ -142,10 +168,17 @@ def test_scanner_after_confirmed_print(tmp_path, monkeypatch, already, stage, ex
     assert run(True).status == Status.SKIPPED
     assert current["queue"] == already
     ctx.processes.script_file.assert_not_called()
-    result = run(False)
+    with caplog.at_level(logging.INFO):
+        result = run(False)
     assert result.status == expected and result.stop == stop
     assert result.reboot == (stage in (3010, 1641))
     assert "RAW" in result.message and "private" not in result.message
+    assert file.name in result.message and result.message in caplog.text
+    assert "private" not in caplog.text
+    if isinstance(stage, int):
+        assert f"код={stage}," in caplog.text
+    if stage == "timeout":
+        assert "PID PowerShell 17" in caplog.text
     assert ctx.processes.script_file.call_count == 1
     ctx.processes.installer.assert_not_called()
 
