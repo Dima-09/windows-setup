@@ -1,8 +1,11 @@
+import logging
+from threading import Event
 from unittest.mock import Mock
 import pytest
 
-from workstation_setup.core.config import SetupError
-from workstation_setup.core.task import Context, Status
+from workstation_setup.core.config import SetupError, Uncertain, load_catalog
+from workstation_setup.core.executor import run_queue
+from workstation_setup.core.task import Context, Entry, Status
 from workstation_setup.modules import printers
 
 
@@ -19,6 +22,25 @@ def state(**extra):
 def test_schema(bad):
     with pytest.raises(SetupError):
         printers.parse(row(**bad))
+
+
+def test_printer_catalog_optional_scanner(tmp_path, monkeypatch):
+    catalog = tmp_path / "printers.toml"
+    first = '[[printers]]\nid="p1"\nname="A"\nip="192.0.2.1"\ndriver_name="D"\ndriver_inf="x.inf"\n'
+    catalog.write_text("schema_version=1\n" + first + first.replace("p1", "p2")
+                       + 'scanner_script="scripts/scanners/missing.ps1"\n')
+    plain, mfp = load_catalog(catalog, "printers", printers.parse)
+    (tmp_path / "x.inf").touch()
+    monkeypatch.setattr(printers, "check_catalog", lambda _: None)
+    ctx = Context(tmp_path, Mock())
+    ctx.processes.powershell.return_value = state()
+    entries = [Entry("printers", item) for item in (plain, mfp)]
+    results = run_queue(entries, ctx, Event(), lambda *_: None, logging.getLogger("test"), dry_run=False, admin=True)
+    assert plain.scanner_script is None and mfp.scanner_script
+    assert results[entries[0].key].status == Status.CANCELLED
+    assert results[entries[1].key].status == Status.FAILED and "missing.ps1" in results[entries[1].key].message
+    ctx.processes.installer.assert_not_called()
+    ctx.processes.script_file.assert_not_called()
 
 
 def test_partial_retry_and_verify(tmp_path, monkeypatch):
@@ -74,3 +96,70 @@ def test_driver_error(tmp_path, monkeypatch):
     ctx.processes.installer.return_value = 7
     result = printers.parse(row()).execute(ctx)
     assert result.status == Status.FAILED and result.code == 7
+
+
+@pytest.mark.parametrize("already,stage,expected,stop", [
+    (True, "verified", Status.SUCCEEDED, False), (False, "verified", Status.SUCCEEDED, False),
+    (False, "already_configured", Status.SUCCEEDED, False), (True, "already_configured", Status.SKIPPED, False),
+    (True, "", Status.NOT_VERIFIED, False), (True, 17, Status.PARTIAL, False),
+    (False, 3010, Status.REBOOT_REQUIRED, False), (True, 1641, Status.REBOOT_REQUIRED, True),
+    (True, "timeout", Status.PARTIAL, True),
+])
+def test_scanner_after_confirmed_print(tmp_path, monkeypatch, already, stage, expected, stop):
+    ctx = Context(tmp_path, Mock())
+    file = tmp_path / "scripts/scanners/сканер с пробелом.ps1"
+    file.parent.mkdir(parents=True)
+    file.touch()
+    item = printers.parse(row(scanner_script=file.relative_to(tmp_path).as_posix()))
+    inf = tmp_path / item.inf
+    inf.parent.mkdir()
+    inf.touch()
+    monkeypatch.setattr(printers, "check_catalog", lambda _: None)
+    current = state(driver=True, port=True, queue=already)
+    def ps(op, script, **params):
+        if script == printers.STATE:
+            return current.copy()
+        if op == "Создание очереди":
+            assert not current["queue"]
+            current["queue"] = True
+        else:
+            assert params["names"] == ["AppRoot", "IpAddress"]
+            return {"policy": "RemoteSigned"}
+    ctx.processes.powershell.side_effect = ps
+    def scanner(*args):
+        assert args == (file, tmp_path, ["-IpAddress", item.ip], 7200)
+        assert current["queue"]
+        if stage == "timeout":
+            raise Uncertain("PID PowerShell 17")
+        if isinstance(stage, int):
+            return stage, b"", b"private"
+        return 0, f"WS-RESULT {stage}".encode(), b""
+    ctx.processes.script_file.side_effect = scanner
+    entry = Entry("printers", item)
+    def run(dry):
+        return run_queue([entry], ctx, Event(), lambda *_: None, logging.getLogger("test"),
+                         dry_run=dry, admin=True)[entry.key]
+    assert run(True).status == Status.SKIPPED
+    assert current["queue"] == already
+    ctx.processes.script_file.assert_not_called()
+    result = run(False)
+    assert result.status == expected and result.stop == stop
+    assert result.reboot == (stage in (3010, 1641))
+    assert "RAW" in result.message and "private" not in result.message
+    assert ctx.processes.script_file.call_count == 1
+    ctx.processes.installer.assert_not_called()
+
+
+@pytest.mark.parametrize("code", [5, 1641, 3010, 0])
+def test_scanner_waits_for_print_verification(tmp_path, monkeypatch, code):
+    item = printers.parse(row(scanner_script="scripts/scanners/example.ps1"))
+    ctx = Context(tmp_path, Mock())
+    ctx.processes.powershell.return_value = state()
+    ctx.processes.installer.return_value = code
+    monkeypatch.setattr(printers, "system_dir", lambda: tmp_path)
+    if code == 0:
+        with pytest.raises(SetupError, match="Конечная"):
+            item.execute(ctx)
+    else:
+        assert item.execute(ctx).code == code
+    ctx.processes.script_file.assert_not_called()

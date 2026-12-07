@@ -55,6 +55,30 @@ def test_powershell_without_output():
     assert process.Processes().powershell("Без данных", "1 | Out-Null") is None
 
 
+@pytest.mark.parametrize("failure", [None, subprocess.TimeoutExpired("PS", 1), OSError("pipe")])
+def test_external_script_process(tmp_path, monkeypatch, failure):
+    monkeypatch.setattr(process, "system_dir", lambda: tmp_path)
+    monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", 0, raising=False)
+    proc = Mock(pid=71, returncode=5)
+    proc.communicate.side_effect = failure
+    proc.communicate.return_value = b"one", b"two"
+    spawn = Mock(return_value=proc)
+    monkeypatch.setattr(subprocess, "Popen", spawn)
+    monkeypatch.setattr(process, "Thread", Mock())
+    path = tmp_path / "имя & файл.ps1"
+    args = ["-IpAddress", "192.0.2.12"]
+    if failure:
+        with pytest.raises(Uncertain, match="PID PowerShell 71"):
+            process.Processes().script_file(path, tmp_path, args, 7200)
+    else:
+        assert process.Processes().script_file(path, tmp_path, args, 7200) == (5, b"one", b"two")
+    assert spawn.call_args.args[0] == [str(tmp_path / "WindowsPowerShell/v1.0/powershell.exe"),
+        "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(path), "-AppRoot", str(tmp_path), *args]
+    assert spawn.call_args.kwargs["cwd"] == tmp_path and spawn.call_args.kwargs["shell"] is False
+    proc.communicate.assert_called_once_with(None, timeout=7200)
+    proc.kill.assert_not_called()
+
+
 @pytest.mark.parametrize(("returncode", "stdout", "error", "message"), [
     (0, b"invalid JSON", Uncertain, "нечитаемый результат"),
     (1, b"", SetupError, "код PowerShell 1"),

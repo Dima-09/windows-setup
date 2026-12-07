@@ -18,7 +18,7 @@ def test_examples_match_all_schemas(tmp_path):
                                                     ("tasks", system.parse, 2)), strict=True):
         doc = tmp_path / f"{group}.toml"
         doc.write_text(body, encoding="utf-8")
-        assert len(load_catalog(doc, group, parse)) == count
+        assert len(load_catalog(doc, group, parse, 2 if group == "tasks" else 1)) == count
 
 
 def test_log_fallback(tmp_path, monkeypatch):

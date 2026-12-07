@@ -18,7 +18,7 @@ from workstation_setup.ui.window import Window
 MODULES = (
     Module("applications", "Приложения", "applications", applications.parse),
     Module("printers", "Принтеры", "printers", printers.parse),
-    Module("system", "Настройки ПК", "tasks", system.parse),
+    Module("system", "Настройки ПК", "tasks", system.parse, version=2),
 )
 
 

@@ -67,6 +67,14 @@ def spawn(argv: list[str], **options):
 
 
 class Processes:
+    def script_file(self, file: Path, root: Path, args: list[str], timeout: int) -> tuple[int, bytes, bytes]:
+        exe = system_dir() / "WindowsPowerShell/v1.0/powershell.exe"
+        proc = spawn([str(exe), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(file),
+                      "-AppRoot", str(root), *args], cwd=root, creationflags=subprocess.CREATE_NO_WINDOW,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out, err = self._communicate(proc, file.name, timeout)
+        return proc.returncode, out, err
+
     def installer(self, argv: list[str], cwd: Path, timeout: int = 7200) -> int:
         # Установщик может оставаться интерактивным. Не перенаправляем его в pipe.
         proc = spawn(argv, cwd=cwd, stdin=subprocess.DEVNULL,
@@ -124,13 +132,7 @@ exit 1
                                  "-EncodedCommand", encoded], cwd=system,
                                 creationflags=subprocess.CREATE_NO_WINDOW,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            out, err = proc.communicate(json.dumps(params, ensure_ascii=True).encode("ascii"), timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            Thread(target=proc.communicate, daemon=True).start()
-            raise Uncertain(f"{operation}: время ожидания истекло, PID PowerShell {proc.pid}") from exc
-        except OSError as exc:
-            raise Uncertain(f"{operation}: потеряна связь с PowerShell (PID {proc.pid})") from exc
+        out, err = self._communicate(proc, operation, timeout, json.dumps(params, ensure_ascii=True).encode("ascii"))
         if proc.returncode:
             # Только класс ошибки и идентификатор, без исходного скрипта или входных данных.
             detail = err.decode("utf-8", "replace").strip().splitlines()
@@ -140,3 +142,13 @@ exit 1
             return json.loads(out.decode("utf-8-sig"))
         except (UnicodeError, ValueError) as exc:
             raise Uncertain(f"{operation}: Windows вернула нечитаемый результат") from exc
+
+    @staticmethod
+    def _communicate(proc, operation: str, timeout: int, data: bytes | None = None):
+        try:
+            return proc.communicate(data, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            Thread(target=proc.communicate, daemon=True).start()
+            raise Uncertain(f"{operation}: время ожидания истекло, PID PowerShell {proc.pid}") from exc
+        except OSError as exc:
+            raise Uncertain(f"{operation}: потеряна связь с PowerShell (PID PowerShell {proc.pid})") from exc

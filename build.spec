@@ -19,4 +19,8 @@ for config in ("applications.toml", "printers.toml", "system.toml"):
     shutil.copy2(root / "configs" / config, output / "configs" / config)
 for folder in ("installers", "drivers"):
     (output / "resources" / folder).mkdir(parents=True)
+(output / "scripts" / "system").mkdir(parents=True)
+(output / "scripts" / "scanners").mkdir()
+for script in ("timezone.ps1", "time_sync.ps1"):
+    shutil.copy2(root / "scripts" / "system" / script, output / "scripts" / "system" / script)
 shutil.copy2(root / "README.md", output / "README.md")

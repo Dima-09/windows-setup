@@ -13,6 +13,7 @@ class Status(StrEnum):
     SUCCEEDED = "succeeded"
     SKIPPED = "skipped"
     FAILED = "failed"
+    PARTIAL = "partial"
     REBOOT_REQUIRED = "reboot_required"
     CANCELLED = "cancelled"
     NOT_VERIFIED = "not_verified"

@@ -15,3 +15,8 @@ resources/installers/*
 resources/drivers/*
 !resources/drivers/.gitkeep
 .uv-tools/
+scripts/scanners/*
+!scripts/scanners/.gitkeep
+scripts/system/*
+!scripts/system/timezone.ps1
+!scripts/system/time_sync.ps1

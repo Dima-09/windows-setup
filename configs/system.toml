@@ -1,15 +1,17 @@
-schema_version = 1
+schema_version = 2
 
 [[tasks]]
 id = "timezone"
 name = "Установить часовой пояс (пример)"
-handler = "set_timezone"
+script = "scripts/system/timezone.ps1"
 default_selected = false
-[tasks.params]
-timezone = "West Asia Standard Time"
+[tasks.preflight]
+timezone_id = "West Asia Standard Time"
 
 [[tasks]]
 id = "time_sync"
 name = "Синхронизировать время"
-handler = "sync_time"
+script = "scripts/system/time_sync.ps1"
 default_selected = false
+[tasks.preflight]
+running_service = "W32Time"

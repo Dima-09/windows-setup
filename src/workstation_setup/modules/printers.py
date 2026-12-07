@@ -1,9 +1,10 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from ipaddress import IPv4Address, AddressValueError
 
-from ..core.config import COMMON, Info, SetupError, field, keys
+from ..core.config import COMMON, Info, SetupError, Uncertain, field, keys
 from ..core.paths import external
 from ..core.process import system_dir
+from ..core.scripts import Script
 from ..core.task import Result, Status
 from .driver_package import check_catalog
 
@@ -45,6 +46,7 @@ class Printer:
     number: int
     driver: str
     inf: str
+    scanner_script: Script | None = None
 
     @property
     def port(self):
@@ -66,14 +68,44 @@ class Printer:
             raise SetupError(f"INF пакета драйвера отсутствует: {inf}")
         check_catalog(inf)
         self.state(ctx)
-        return f"{self.info.name}, {self.driver}, RAW {self.ip}:{self.number}, {inf}"
+        detail = f"{self.info.name}, {self.driver}, RAW {self.ip}:{self.number}, {inf}"
+        if self.scanner_script:
+            detail += ". " + self.scanner_script.validate(ctx, "IpAddress")
+        return detail
 
     def check(self, ctx):
-        state = self.state(ctx)
+        return None if self.scanner_script else self.print_ready(self.state(ctx))
+
+    @staticmethod
+    def print_ready(state):
         return all(state[key] for key in ("driver", "port", "queue"))
 
     def execute(self, ctx):
         state = self.state(ctx)
+        already = self.print_ready(state)
+        if not already:
+            failure = self.configure_print(ctx, state)
+            if failure:
+                return failure
+            if not self.print_ready(self.state(ctx)):
+                raise SetupError("Конечная конфигурация принтера не совпала с заданной")
+        confirmed = "Проверены очередь, драйвер, адрес и RAW-порт."
+        if not self.scanner_script:
+            return Result(Status.SKIPPED if already else Status.SUCCEEDED, confirmed, verified=True)
+        try:
+            scanner = self.scanner_script.run(ctx, ["-IpAddress", self.ip], timeout=7200)
+        except (SetupError, OSError) as exc:
+            unknown = isinstance(exc, Uncertain)
+            detail = "Состояние сканера неизвестно" if unknown else "Ошибка сканера"
+            return Result(Status.PARTIAL, f"{confirmed} {detail}: {exc}", stop=unknown)
+        status = scanner.status
+        if status == Status.FAILED:
+            status = Status.PARTIAL
+        elif status == Status.SKIPPED and not already:
+            status = Status.SUCCEEDED
+        return replace(scanner, status=status, message=f"{confirmed} Сканер: {scanner.message}")
+
+    def configure_print(self, ctx, state):
         ps = ctx.processes.powershell
         if not state["driver"]:
             inf = str(external(ctx.root, self.inf))
@@ -91,16 +123,13 @@ class Printer:
         if not state["queue"]:
             ps("Создание очереди", "Add-Printer -Name $p.name -DriverName $p.driver -PortName $p.port",
                name=self.info.name, driver=self.driver, port=self.port)
-        return Result(Status.NOT_VERIFIED, "Запрошена настройка принтера")
 
     def verify(self, ctx, result):
-        if not self.check(ctx):
-            raise SetupError("Конечная конфигурация принтера не совпала с заданной")
-        return Result(Status.SUCCEEDED, "Проверены очередь, драйвер, адрес и RAW-порт", verified=True)
+        return result
 
 
 def parse(data):
-    keys(data, COMMON | {"ip", "port", "protocol", "driver_name", "driver_inf"})
+    keys(data, COMMON | {"ip", "port", "protocol", "driver_name", "driver_inf", "scanner_script"})
     try:
         address = str(IPv4Address(field(data, "ip", str)))
     except AddressValueError as exc:
@@ -109,4 +138,5 @@ def parse(data):
     if not 1 <= number <= 65535 or field(data, "protocol", str, "raw") != "raw":
         raise SetupError("port/protocol: поддерживается RAW, номер 1–65535")
     return Printer(Info.parse(data), address, number, field(data, "driver_name", str),
-                   field(data, "driver_inf", str))
+                   field(data, "driver_inf", str),
+                   Script.parse(field(data, "scanner_script", str), "scanners") if "scanner_script" in data else None)

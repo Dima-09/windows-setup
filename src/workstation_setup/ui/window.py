@@ -14,6 +14,7 @@ LABEL = {
     Status.PENDING: "Ожидает", Status.RUNNING: "Выполняется", Status.SUCCEEDED: "Подтверждено",
     Status.SKIPPED: "Пропущено", Status.FAILED: "Ошибка", Status.REBOOT_REQUIRED: "Перезагрузка",
     Status.CANCELLED: "Остановлено", Status.NOT_VERIFIED: "Не подтверждено",
+    Status.PARTIAL: "Частичный успех",
 }
 
 

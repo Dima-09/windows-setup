@@ -24,11 +24,12 @@ def test_templates_and_source_root(tmp_path, monkeypatch):
     assert not any(e.task.info.default_selected for p in loaded for e in p.entries)
     items = loaded[2].entries
     ctx = Context(ROOT, Mock())
-    ctx.processes.powershell.side_effect = [True, True]
+    ctx.processes.powershell.side_effect = [{"policy": "RemoteSigned"}, True] * 2
     results = run_queue(items, ctx, Event(), lambda *_: None, logging.getLogger("tests"),
                         dry_run=True, admin=False)
     assert len(results) == 2 and all(r.status == Status.SKIPPED for r in results.values())
-    assert ctx.processes.powershell.call_count == 2
+    assert ctx.processes.powershell.call_count == 4
+    ctx.processes.script_file.assert_not_called()
 
 
 def test_frozen_root_on_other_drives(monkeypatch):

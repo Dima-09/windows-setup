@@ -12,6 +12,7 @@ class Module:
     title: str
     group: str
     parser: Callable
+    version: int = 1
 
 
 @dataclass(frozen=True)
@@ -25,7 +26,8 @@ def pages(root: Path, modules: tuple[Module, ...]) -> list[Page]:
     loaded = []
     for module in modules:
         try:
-            tasks = load_catalog(root / "configs" / f"{module.id}.toml", module.group, module.parser)
+            tasks = load_catalog(root / "configs" / f"{module.id}.toml", module.group,
+                                 module.parser, module.version)
             loaded.append(Page(module, tuple(Entry(module.id, task) for task in tasks)))
         except SetupError as exc:
             loaded.append(Page(module, (), str(exc)))

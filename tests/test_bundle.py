@@ -1,5 +1,6 @@
 """Статическая проверка комплекта после сборки без запуска повышенного EXE."""
 from pathlib import Path
+import os
 import sys
 from xml.etree import ElementTree
 
@@ -12,10 +13,13 @@ def test_windows_bundle():
     import pefile
     from PyInstaller.archive.readers import CArchiveReader
     root = Path(__file__).resolve().parents[1]
-    kit = root / "dist/WorkstationSetup"
+    selected = os.environ.get("WORKSTATION_SETUP_BUNDLE")
+    candidates = list((root / "dist").glob("**/WorkstationSetup/WorkstationSetup.exe"))
+    if not selected and not candidates:
+        pytest.skip("Сначала соберите комплект на Windows")
+    kit = Path(selected) if selected else max(candidates, key=lambda path: path.stat().st_mtime_ns).parent
     exe = kit / "WorkstationSetup.exe"
-    if not exe.exists():
-        pytest.skip("Сначала соберите dist/WorkstationSetup для статической проверки")
+    assert exe.is_file()
     with pefile.PE(str(exe)) as pe:
         assert pe.FILE_HEADER.Machine == 0x8664
         assert pe.OPTIONAL_HEADER.Subsystem == 2  # IMAGE_SUBSYSTEM_WINDOWS_GUI
@@ -25,12 +29,17 @@ def test_windows_bundle():
         assert xml.find(".//{*}requestedExecutionLevel").attrib["level"] == "requireAdministrator"
     archive = CArchiveReader(str(exe)).open_embedded_archive("PYZ.pyz")
     for module in ("ui.window", "core.executor", "modules.applications.sources", "modules.printers",
-                   "modules.driver_package", "modules.system.timezone", "modules.system.time_sync"):
+                   "modules.driver_package", "modules.system", "core.scripts"):
         assert "workstation_setup." + module in archive.toc
+    assert not any(name.startswith("workstation_setup.modules.system.") for name in archive.toc)
     assert (kit / "_internal/python312.dll").is_file()
     assert list((kit / "_internal").rglob("qwindows.dll"))
     assert not (kit / "_internal/configs").exists()
-    for name in ("applications.toml", "printers.toml", "system.toml"):
-        assert (kit / "configs" / name).is_file()
+    assert not (kit / "_internal/scripts").exists()
+    files = ("scripts/system/timezone.ps1", "scripts/system/time_sync.ps1")
+    assert {p.relative_to(kit).as_posix() for p in (kit / "scripts").rglob("*") if p.is_file()} == set(files)
+    assert (kit / "scripts/scanners").is_dir()
+    for filename in (*files, "README.md", "configs/applications.toml", "configs/printers.toml", "configs/system.toml"):
+        assert (kit / filename).read_bytes() == (root / filename).read_bytes()
     assert all((kit / "resources" / name).is_dir() for name in ("drivers", "installers"))
-    assert (kit / "README.md").is_file()
+    assert not any(path.is_file() for path in (kit / "resources").rglob("*"))

@@ -43,13 +43,17 @@ class Info:
 COMMON = {"id", "name", "default_selected"}
 
 
-def load_catalog(path: Path, group: str, parser: Callable) -> tuple:
+def load_catalog(path: Path, group: str, parser: Callable, version: int = 1) -> tuple:
     try:
         with path.open("rb") as stream:
             data = tomllib.load(stream)
         keys(data, {"schema_version", group})
-        if field(data, "schema_version", int) != 1:
-            raise SetupError("schema_version: поддерживается только версия 1")
+        actual = field(data, "schema_version", int)
+        if actual != version:
+            hint = ""
+            if group == "tasks" and actual == 1 and version == 2:
+                hint = ". Перенесите handler/params в script и preflight по инструкции в README.md"
+            raise SetupError(f"schema_version: требуется версия {version}{hint}")
         records = field(data, group, list, [])
         tasks = []
         seen = set()
