@@ -5,8 +5,6 @@ import shutil
 root = Path(SPECPATH)
 name = "WorkstationSetup"
 output = Path(DISTPATH) / name
-if output.exists():
-    raise SystemExit(f"Каталог уже существует: {output}. Выберите новый --distpath.")
 
 analysis = Analysis([str(root / "main.py")], pathex=[str(root / "src")], datas=[], binaries=[],
                     hiddenimports=[], excludes=["tkinter"])

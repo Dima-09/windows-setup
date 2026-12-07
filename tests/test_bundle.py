@@ -1,23 +1,38 @@
-"""Статическая проверка комплекта после сборки без запуска повышенного EXE."""
+"""Проверка пересборки на временной копии проекта без запуска повышенного EXE."""
 from pathlib import Path
 import os
+import shutil
+import subprocess
 import sys
 from xml.etree import ElementTree
 
 import pytest
 
 
-def test_windows_bundle():
-    if sys.platform != "win32":
-        pytest.skip("PE-комплект проверяется после сборки на Windows")
+@pytest.mark.skipif(sys.platform != "win32", reason="Сборка Windows PE требует Windows")
+def test_windows_bundle(tmp_path):
     import pefile
     from PyInstaller.archive.readers import CArchiveReader
     root = Path(__file__).resolve().parents[1]
-    selected = os.environ.get("WORKSTATION_SETUP_BUNDLE")
-    candidates = list((root / "dist").glob("**/WorkstationSetup/WorkstationSetup.exe"))
-    if not selected and not candidates:
-        pytest.skip("Сначала соберите комплект на Windows")
-    kit = Path(selected) if selected else max(candidates, key=lambda path: path.stat().st_mtime_ns).parent
+    project = tmp_path / "project"
+    shutil.copytree(root / "src", project / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    for folder in ("configs", "scripts/system"):
+        shutil.copytree(root / folder, project / folder)
+    for filename in ("main.py", "build.spec", "README.md", "scripts/build.py"):
+        shutil.copy2(root / filename, project / filename)
+
+    kit = project / "dist" / "WorkstationSetup"
+    (kit / "configs").mkdir(parents=True)
+    (kit / "configs/system.toml").write_text("old config", encoding="utf-8")
+    (kit / "obsolete.txt").touch()
+    sibling = kit.parent / "other-build.txt"
+    sibling.touch()
+    subprocess.run(
+        [sys.executable, str(project / "scripts/build.py")], cwd=tmp_path, check=True,
+        env=dict(os.environ, PYINSTALLER_CONFIG_DIR=str(tmp_path / "cache")),
+    )
+    assert set(kit.parent.iterdir()) == {kit, sibling}
+    assert not (kit / "obsolete.txt").exists()
     exe = kit / "WorkstationSetup.exe"
     assert exe.is_file()
     with pefile.PE(str(exe)) as pe:
