@@ -1,16 +1,38 @@
 from threading import Event
 
-from PySide6.QtCore import QSize, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QThread, Signal, Slot
 from PySide6.QtGui import QColor, QPalette, QTextCursor
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPlainTextEdit,
-    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ..core.executor import run_queue
 from ..core.task import Status
 from .chrome import Backdrop, TaskCheckBox, TaskTabs
-from .theme import ACCENT, ERROR, GAP, MUTED, RAIL, ROW_HEIGHT, TEXT, TITLE, WARNING, icon
+from .presets import PresetPanel
+from .theme import (
+    ACCENT,
+    ERROR,
+    GAP,
+    MUTED,
+    RAIL,
+    ROW_HEIGHT,
+    TEXT,
+    TITLE,
+    WARNING,
+    icon,
+)
 
 TAB_ICONS = {"applications": "applications", "printers": "printers", "system": "system"}
 STATUS_COLORS = {
@@ -153,6 +175,8 @@ class Window(QMainWindow):
         self.config_error = any(page.error for page in pages)
         self._build_layout(pages, screen)
         self._message(f"Журнал: {log_path or 'запись недоступна, запуск заблокирован'}", MUTED if log_path else ERROR)
+        if self.presets and self.presets.error:
+            self._message(self.presets.error, ERROR)
         if not admin:
             self._message("Для выполнения откройте программу от имени администратора.", WARNING)
         for page in pages:
@@ -167,7 +191,12 @@ class Window(QMainWindow):
         titles.setContentsMargins(RAIL + 20, 10, GAP, 12)
         titles.setSpacing(2)
         titles.addWidget(QLabel(TITLE, objectName="title"))
-        if screen.height() >= 600:
+        self.presets = None
+        if self.context is not None:
+            self.presets = PresetPanel(self.context.root / "presets.json", pages)
+            self.presets.applied.connect(self.apply_selection)
+            titles.addWidget(self.presets)
+        elif screen.height() >= 600:
             subtitle = QLabel("Установка приложений  •  Настройка принтеров  •  Системные параметры",
                               objectName="muted")
             subtitle.setWordWrap(True)
@@ -274,8 +303,17 @@ class Window(QMainWindow):
     def selected(self):
         return tuple(entry for entry, check, _ in self.rows.values() if check.isChecked())
 
+    def apply_selection(self, keys):
+        if self.worker is not None:
+            return
+        for key, (_, check, _) in self.rows.items():
+            with QSignalBlocker(check):
+                check.setChecked(key in keys)
+        self.refresh()
+
     def refresh(self):
-        count = len(self.selected())
+        selected = self.selected()
+        count = len(selected)
         self.count.setText(f"Выбрано: {count}")
         idle = self.worker is None
         ready = idle and count > 0 and not self.config_error
@@ -283,6 +321,9 @@ class Window(QMainWindow):
         self.start.setEnabled(ready and self.admin and bool(self.log_path) and not self.unsafe)
         self.stop.setEnabled(not idle)
         self.tabs.setEnabled(idle)
+        if self.presets:
+            self.presets.setEnabled(idle and not self.presets.error)
+            self.presets.refresh(frozenset(entry.key for entry in selected))
 
     def begin(self, dry):
         if not (self.preview if dry else self.start).isEnabled():

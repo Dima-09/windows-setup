@@ -69,6 +69,17 @@ QLabel#heading {{ font-weight: 600; }}
 QLabel#muted {{ color: {MUTED}; }}
 QLabel#counter {{ color: {TEXT}; border-left: 3px solid {ACCENT}; padding-left: 10px; }}
 QLabel#problem {{ color: {ERROR}; }}
+QLabel#presetStatus {{ color: {MUTED}; padding-left: 4px; }}
+QPushButton#presetMenu {{ padding-right: 24px; }}
+QPushButton#presetMenu::menu-indicator {{
+    image: url(vdeploy:down.svg); width: 14px; height: 14px; subcontrol-position: center right;
+    right: 5px;
+}}
+QMenu, QTreeWidget {{ background: {PANEL}; border: 1px solid {SILVER}; color: {TEXT}; }}
+QMenu::item {{ padding: 6px 18px; }}
+QMenu::item:selected {{ background: #41654F; }}
+QMenu::item:disabled {{ color: {MUTED}; }}
+QMenu::separator {{ height: 1px; margin: 4px; background: {BORDER}; }}
 QPushButton {{
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #323B3F,stop:1 #202629);
     color: {TEXT}; padding: 5px 12px; border: 1px solid {SILVER}; border-radius: 4px;
@@ -97,11 +108,11 @@ QPushButton:focus, QPushButton#start:focus, QPushButton#stop:focus {{
     border-color: #C5DDCB;
 }}
 QCheckBox {{ spacing: 12px; padding: 3px 0; border: none; }}
-QCheckBox::indicator {{
+QCheckBox::indicator, QTreeView::indicator {{
     width: 16px; height: 16px; background: #101618;
     border: 1px solid #7F9096; border-radius: 2px;
 }}
-QCheckBox::indicator:checked {{
+QCheckBox::indicator:checked, QTreeView::indicator:checked {{
     image: url(vdeploy:check.svg); border-color: #8ABB96;
     background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #50845F,stop:1 #376345);
 }}
