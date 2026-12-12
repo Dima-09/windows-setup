@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import shutil
+import struct
 import subprocess
 import sys
 from xml.etree import ElementTree
@@ -38,6 +39,11 @@ def test_windows_bundle(tmp_path):
     with pefile.PE(str(exe)) as pe:
         assert pe.FILE_HEADER.Machine == 0x8664
         assert pe.OPTIONAL_HEADER.Subsystem == 2  # IMAGE_SUBSYSTEM_WINDOWS_GUI
+        icons = next(e for e in pe.DIRECTORY_ENTRY_RESOURCE.entries if e.id == 14)
+        group = icons.directory.entries[0].directory.entries[0].data.struct
+        raw = pe.get_data(group.OffsetToData, group.Size)
+        count = struct.unpack_from("<H", raw, 4)[0]
+        assert [raw[6 + i * 14] or 256 for i in range(count)] == [16, 24, 32, 48, 64, 128, 256]
         resources = next(e for e in pe.DIRECTORY_ENTRY_RESOURCE.entries if e.id == 24)
         data = resources.directory.entries[0].directory.entries[0].data.struct
         xml = ElementTree.fromstring(pe.get_data(data.OffsetToData, data.Size))
@@ -49,6 +55,11 @@ def test_windows_bundle(tmp_path):
     assert not any(name.startswith("workstation_setup.modules.system.") for name in archive.toc)
     assert (kit / "_internal/python312.dll").is_file()
     assert list((kit / "_internal").rglob("qwindows.dll"))
+    assert list((kit / "_internal").rglob("qsvgicon.dll"))
+    assert list((kit / "_internal").rglob("qico.dll"))
+    assets = Path("workstation_setup/ui/assets")
+    for source in (project / "src" / assets).iterdir():
+        assert (kit / "_internal" / assets / source.name).read_bytes() == source.read_bytes()
     assert not (kit / "_internal/configs").exists()
     assert not (kit / "_internal/scripts").exists()
     files = ("scripts/system/timezone.ps1", "scripts/system/time_sync.ps1")

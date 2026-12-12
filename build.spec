@@ -5,12 +5,14 @@ import shutil
 root = Path(SPECPATH)
 name = "WorkstationSetup"
 output = Path(DISTPATH) / name
+assets = root / "src/workstation_setup/ui/assets"
 
-analysis = Analysis([str(root / "main.py")], pathex=[str(root / "src")], datas=[], binaries=[],
+analysis = Analysis([str(root / "main.py")], pathex=[str(root / "src")], binaries=[],
+                    datas=[(str(assets), "workstation_setup/ui/assets")],
                     hiddenimports=[], excludes=["tkinter"])
 archive = PYZ(analysis.pure)
 exe = EXE(archive, analysis.scripts, [], exclude_binaries=True, name=name,
-          console=False, uac_admin=True, upx=False)
+          console=False, uac_admin=True, upx=False, icon=str(assets / "vdeploy.ico"))
 bundle = COLLECT(exe, analysis.binaries, analysis.datas, name=name, upx=False)
 (output / "configs").mkdir()
 for config in ("applications.toml", "printers.toml", "system.toml"):

@@ -12,6 +12,7 @@ from workstation_setup.core.process import Processes, elevated
 from workstation_setup.core.task import Context
 from workstation_setup.modules import applications, printers, system
 from workstation_setup.registry import Module, pages
+from workstation_setup.ui.theme import TITLE, apply_theme
 from workstation_setup.ui.window import Window
 
 
@@ -48,9 +49,10 @@ def single_instance():
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Workstation Setup")
+    apply_theme(app)
     with single_instance() as available:
         if not available:
-            QMessageBox.warning(None, "Workstation Setup", "Проверьте, не открыта ли другая копия программы.")
+            QMessageBox.warning(None, TITLE, "Проверьте, не открыта ли другая копия программы.")
             return 1
         root = app_root()
         logger, log_path = session_logger(root)
