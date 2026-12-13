@@ -44,6 +44,14 @@ def test_windows_bundle(tmp_path):
         raw = pe.get_data(group.OffsetToData, group.Size)
         count = struct.unpack_from("<H", raw, 4)[0]
         assert [raw[6 + i * 14] or 256 for i in range(count)] == [16, 24, 32, 48, 64, 128, 256]
+        ico = (project / "src/workstation_setup/ui/assets/vdeploy.ico").read_bytes()
+        frames = next(e for e in pe.DIRECTORY_ENTRY_RESOURCE.entries if e.id == 3)
+        by_id = {e.id: e.directory.entries[0].data.struct for e in frames.directory.entries}
+        for i in range(count):
+            frame_id = struct.unpack_from("<H", raw, 6 + i * 14 + 12)[0]
+            length, offset = struct.unpack_from("<II", ico, 6 + i * 16 + 8)
+            frame = by_id[frame_id]
+            assert pe.get_data(frame.OffsetToData, frame.Size) == ico[offset:offset + length]
         resources = next(e for e in pe.DIRECTORY_ENTRY_RESOURCE.entries if e.id == 24)
         data = resources.directory.entries[0].directory.entries[0].data.struct
         xml = ElementTree.fromstring(pe.get_data(data.OffsetToData, data.Size))

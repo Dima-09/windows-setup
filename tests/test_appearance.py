@@ -11,7 +11,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QApplication, QScrollArea, QTabWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QScrollArea, QTabWidget
 
 from workstation_setup.core.config import Info
 from workstation_setup.core.task import Entry, Status
@@ -24,10 +24,20 @@ def test_local_icons(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = QApplication.instance() or QApplication([])
     sizes = {QSize(n, n) for n in (16, 24, 32, 48, 64, 128, 256)}
-    for name in ("vdeploy.ico", "window.ico", "taskbar.ico"):
-        image = icon(name)
-        assert set(image.availableSizes()) == sizes
-        assert all(not image.pixmap(size).isNull() for size in sizes)
+    image = icon("vdeploy.ico")
+    assert set(image.availableSizes()) == sizes
+    for size in sizes:
+        frame = image.pixmap(size, 1.0).toImage()
+        assert frame.size() == size
+        n = size.width()
+        # Между двумя штрихами V виден фон, подложки нет.
+        assert frame.pixelColor(n // 2, n // 4).alpha() == 0
+        for x in (n // 4, 3 * n // 4):
+            assert frame.pixelColor(x, n // 4).alpha() > 200
+    logo = icon("logo.svg").pixmap(QSize(160, 124), 1.0).toImage()
+    assert logo.pixelColor(80, 25).alpha() == 0
+    assert logo.pixelColor(30, 6).alpha() > 180
+    assert logo.pixelColor(30, 20).alpha() < 100
     for file in ASSETS.glob("*.svg"):
         assert not icon(file.name).pixmap(32, 32).isNull(), file.name
 
@@ -58,7 +68,10 @@ def render_window():
     window.show()
     app.processEvents()
     assert window.windowTitle() == app.applicationDisplayName() == "V Deploy"
-    assert not app.windowIcon().isNull() and not window.windowIcon().isNull()
+    expected = icon("vdeploy.ico").pixmap(32, 32).toImage()
+    assert not expected.isNull()
+    for owner in (app, window, QDialog(window), QMessageBox()):
+        assert owner.windowIcon().pixmap(32, 32).toImage() == expected
     assert window.tabs.tabPosition() == QTabWidget.West
     assert window.preview.isEnabled() and not window.start.isEnabled()
     assert window.selected() == tasks[:1]

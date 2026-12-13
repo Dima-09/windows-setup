@@ -28,7 +28,7 @@ def icon(name: str) -> QIcon:
 
 def apply_theme(app: QApplication) -> None:
     app.setApplicationDisplayName(TITLE)
-    app.setWindowIcon(icon("taskbar.ico"))
+    app.setWindowIcon(icon("vdeploy.ico"))
     app.setStyle("Fusion")
     app.setFont(QFont("Segoe UI", 10))
     palette = app.palette()

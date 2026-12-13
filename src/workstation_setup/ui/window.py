@@ -165,7 +165,6 @@ class Window(QMainWindow):
     def __init__(self, pages, context, logger, log_path, admin):
         super().__init__()
         self.setWindowTitle(TITLE)
-        self.setWindowIcon(icon("window.ico"))
         screen = self.screen().availableGeometry()
         self.resize(min(1160, screen.width() - 32), min(780, screen.height() - 72))
         self.context, self.logger, self.admin = context, logger, admin
